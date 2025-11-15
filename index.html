@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>108 Chant Counter - JAI BAJRANG BALI</title>
+<style>
+  :root{
+    --cols: 12;
+    --rows: 9;
+    --max: 108;
+    --size: 360px; /* main width */
+  }
+  *{box-sizing:border-box;font-family:system-ui,Segoe UI,Roboto,'Noto Sans',sans-serif}
+  body{display:flex;gap:14px;flex-direction:column;align-items:center;padding:18px;background:#ff7f50;color:#111}
+  h1{margin:0;font-size:18px}
+  .topbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  .controls{display:flex;gap:8px;align-items:center}
+  button{cursor:pointer;padding:8px 12px;border-radius:8px;border:1px solid #ddd;background:white}
+  .uploader{display:inline-block;padding:8px 12px;border-radius:8px;border:1px dashed #ddd;background:#fff;cursor:pointer}
+  .main{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start;justify-content:center}
+  .left{display:flex;flex-direction:column;gap:12px;align-items:center}
+  .counter-btn{
+    width:var(--size);height:var(--size);
+    display:grid;place-items:center;border-radius:18px;
+    border:1px solid #1212a7;background:linear-gradient(180deg,#fff,#f1f4f9);
+    box-shadow: 0 8px 18px rgba(17,17,17,0.05);
+    font-weight:700;font-size:40px;user-select:none;touch-action:manipulation;
+  }
+  .hint{font-size:13px;color:#666}
+  .progress{width:var(--size);height:12px;background:#eee;border-radius:999px;overflow:hidden}
+  .progress > i{height:100%;display:block;width:0%;background:linear-gradient(90deg,#ffb347,#ffcc33);transition:width .35s ease}
+  /* GRID: background is single image stretched to the grid container; tiles are just covers */
+  .grid-wrap{
+    width:var(--size);
+    /* height will be set in JS to match image aspect ratio and grid shape */
+    display:grid;grid-template-columns:repeat(var(--cols),1fr);gap:0;border-radius:8px;overflow:hidden;border:1px solid #e6e6e6;background:#ddd;
+    background-position:center center;
+    background-repeat:no-repeat;
+    background-size:100% 100%;
+    touch-action:manipulation;
+  }
+  .tile{position:relative;aspect-ratio:1 / 1}
+  .cover{
+    position:absolute;inset:0;background:rgba(250,250,250,0.95); /* cover color — change if needed */
+    display:flex;align-items:center;justify-content:center;font-weight:600;color:#666;transition:opacity .25s ease,visibility .25s;
+  }
+  .tile.revealed .cover{opacity:0;visibility:hidden}
+  .small{font-size:13px;color:#444}
+  .footer{font-size:12px;color:#777}
+  .confetti{position:fixed;left:50%;top:20%;transform:translateX(-50%);pointer-events:none;z-index:999;display:none}
+  @media(max-width:520px){:root{--size:300px}}
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>108 Chant Counter — Seamless Puzzle</h1>
+    <div class="controls">
+      <label class="uploader" title="Upload your image">
+        Upload image
+        <input id="imgfile" type="file" accept="image/*" style="display:none">
+      </label>
+      <button id="resetBtn">Reset</button>
+      <button id="clearImageBtn">Clear Saved Image</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="left">
+      <div id="counterBtn" class="counter-btn" role="button" tabindex="0">
+        <div style="text-align:center">
+          <div style="font-size:14px;color:#666">Chants</div>
+          <div id="countDisplay">0 / 108</div>
+        </div>
+      </div>
+      <div class="hint">Tap the big button to increase by one and reveal a random tile</div>
+      <div class="progress" aria-hidden="true"><i id="progBar"></i></div>
+    </div>
+
+    <div>
+      <div id="gridWrap" class="grid-wrap" style="--cols:12;--rows:9" aria-hidden="false"></div>
+      <div class="footer"></div>
+    </div>
+  </div>
+
+  <canvas id="confetti" class="confetti"></canvas>
+
+<script>
+(() => {
+  const COLS = 12;
+  const ROWS = 9;
+  const MAX = COLS * ROWS;
+  const grid = document.getElementById('gridWrap');
+  const countDisplay = document.getElementById('countDisplay');
+  const progBar = document.getElementById('progBar');
+  const counterBtn = document.getElementById('counterBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const imgfile = document.getElementById('imgfile');
+  const clearImageBtn = document.getElementById('clearImageBtn');
+  const confettiCanvas = document.getElementById('confetti');
+
+  // default image (uses a public image). You can replace this URL if you prefer another default.
+  const DEFAULT_IMAGE = 'Boss.jpeg';
+
+  // localStorage keys
+  const KEY_IMG = 'puzzle_image_dataurl_v1';
+  const KEY_STATE = 'puzzle_state_v1'; // will store {revealed: [indices], count: n}
+
+  // state
+  let imageURL = localStorage.getItem(KEY_IMG) || DEFAULT_IMAGE;
+  let revealedSet = new Set();
+  let order = []; // shuffled reveal order
+
+  // build grid with cover tiles (background is single continuous image)
+  function buildGrid() {
+    grid.style.setProperty('--cols', COLS);
+    grid.style.setProperty('--rows', ROWS);
+    grid.style.gridTemplateColumns = `repeat(${COLS},1fr)`;
+    grid.innerHTML = '';
+    // set background image for seamless picture
+    grid.style.backgroundImage = `url("${imageURL}")`;
+
+    for (let i = 0; i < MAX; i++){
+      const tile = document.createElement('div');
+      tile.className = 'tile';
+      tile.dataset.index = i;
+      const cover = document.createElement('div');
+      cover.className = 'cover';
+      // optional: show small numbering or motif; keep blank for cleaner look
+      cover.textContent = '';
+      tile.appendChild(cover);
+      // clicking any tile increments (same as big button)
+      tile.addEventListener('click', handleTap);
+      grid.appendChild(tile);
+    }
+
+    // adjust grid height so tiles maintain the same aspect ratio as the underlying image
+    // we can calculate image aspect ratio by creating an offscreen image
+    const img = new Image();
+    img.onload = () => {
+      // container width
+      const width = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--size')) || grid.clientWidth;
+      // want grid height so that the background image is not distorted:
+      // set grid height so that (width / height) == (img.width / img.height)
+      const desiredHeight = Math.round((width * img.naturalHeight) / img.naturalWidth);
+      // But tiles are square — grid height must equal rows/cols * width
+      // Better: set height to (width * rows / cols) to make tiles square, then background-size will stretch to the container.
+      const tileSquareHeight = Math.round(width * (ROWS / COLS));
+      grid.style.height = tileSquareHeight + 'px';
+    };
+    img.onerror = () => {
+      // fallback: square grid
+      const width = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--size')) || grid.clientWidth;
+      grid.style.height = Math.round(width * (ROWS / COLS)) + 'px';
+    }
+    img.src = imageURL;
+
+    loadState();
+  }
+
+  // shuffle array
+  function shuffle(arr){
+    for (let i = arr.length -1; i > 0; i--){
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+  }
+
+  function resetState(preserveImage=false){
+    revealedSet.clear();
+    order = Array.from({length: MAX}, (_, i) => i);
+    shuffle(order);
+    // remove revealed class from tiles
+    grid.querySelectorAll('.tile').forEach(t => t.classList.remove('revealed'));
+    updateUI();
+    // save state
+    saveState();
+  }
+
+  function handleTap(){
+    if (revealedSet.size >= MAX) return;
+    const nextIdx = order.find(i => !revealedSet.has(i));
+    if (nextIdx === undefined) return;
+    revealedSet.add(nextIdx);
+    const tile = grid.querySelector(`.tile[data-index="${nextIdx}"]`);
+    if (tile) tile.classList.add('revealed');
+    updateUI();
+    saveState();
+    if (revealedSet.size === MAX) finishCelebrate();
+  }
+
+  function updateUI(){
+    const n = revealedSet.size;
+    countDisplay.textContent = `${n} / ${MAX}`;
+    const pct = Math.round((n / MAX) * 100);
+    progBar.style.width = pct + '%';
+  }
+
+  // Save / Load state (persist revealed tiles so user doesn't re-upload or restart)
+  function saveState(){
+    const obj = { revealed: Array.from(revealedSet) };
+    try { localStorage.setItem(KEY_STATE, JSON.stringify(obj)); } catch(e) { /* ignore */ }
+  }
+  function loadState(){
+    try {
+      const raw = localStorage.getItem(KEY_STATE);
+      if (!raw) { resetState(); return; }
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.revealed)) { resetState(); return; }
+      // rebuild order and revealed set
+      revealedSet = new Set(parsed.revealed.filter(i => Number.isInteger(i) && i >=0 && i < MAX));
+      order = Array.from({length: MAX}, (_, i) => i);
+      shuffle(order);
+      // mark tiles
+      grid.querySelectorAll('.tile').forEach(t => {
+        const idx = parseInt(t.dataset.index,10);
+        if (revealedSet.has(idx)) t.classList.add('revealed'); else t.classList.remove('revealed');
+      });
+      updateUI();
+    } catch(e){
+      resetState();
+    }
+  }
+
+  // Reset button
+  resetBtn.addEventListener('click', () => {
+    if (!confirm('Reset count and puzzle? This will keep the chosen image.')) return;
+    // clear revealed and reshuffle
+    localStorage.removeItem(KEY_STATE);
+    resetState();
+  });
+
+  // Clear saved image (revert to default)
+  clearImageBtn.addEventListener('click', () => {
+    if (!confirm('Clear saved image and revert to default?')) return;
+    localStorage.removeItem(KEY_IMG);
+    imageURL = DEFAULT_IMAGE;
+    grid.style.backgroundImage = `url("${imageURL}")`;
+    // recompute grid height
+    buildGrid();
+  });
+
+  // Upload image (persist it)
+  imgfile.addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      imageURL = evt.target.result;
+      try { localStorage.setItem(KEY_IMG, imageURL); } catch(e) { /* ignore quota issues */ }
+      grid.style.backgroundImage = `url("${imageURL}")`;
+      buildGrid();
+    };
+    reader.readAsDataURL(f);
+    // clear input value so same file can be uploaded again if needed
+    imgfile.value = '';
+  });
+
+  // clicking big button increments
+  counterBtn.addEventListener('click', handleTap);
+  counterBtn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleTap(); } });
+
+  // celebrate confetti when completed
+  function finishCelebrate(){
+    doConfetti();
+    counterBtn.animate([{transform:'scale(1)'},{transform:'scale(1.06)'},{transform:'scale(1)'}],{duration:600,iterations:1});
+    // optional: clear stored state if you want fresh next time - currently we keep the completed state
+  }
+
+  // tiny confetti
+  function doConfetti(){
+    confettiCanvas.style.display = 'block';
+    confettiCanvas.width = window.innerWidth;
+    confettiCanvas.height = window.innerHeight;
+    const ctx = confettiCanvas.getContext('2d');
+    const pieces = [];
+    for (let i=0;i<120;i++){
+      pieces.push({
+        x: window.innerWidth/2 + (Math.random()-0.5)*300,
+        y: window.innerHeight/4 + (Math.random()-0.5)*80,
+        vx: (Math.random()-0.5)*6,
+        vy: Math.random()*6+2,
+        size: Math.random()*6+4,
+        rot: Math.random()*360,
+        color: `hsl(${Math.random()*360} 80% 55%)`
+      });
+    }
+    let t=0;
+    const id = setInterval(() => {
+      ctx.clearRect(0,0,confettiCanvas.width,confettiCanvas.height);
+      for (const p of pieces){
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.2;
+        ctx.save();
+        ctx.translate(p.x,p.y);
+        ctx.rotate(p.rot * Math.PI/180);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size/2,-p.size/2,p.size,p.size*0.6);
+        ctx.restore();
+      }
+      t++;
+      if (t>140){
+        clearInterval(id);
+        ctx.clearRect(0,0,confettiCanvas.width,confettiCanvas.height);
+        confettiCanvas.style.display = 'none';
+      }
+    }, 16);
+  }
+
+  // Init: load saved image (if any), then build grid
+  (function init(){
+    const saved = localStorage.getItem(KEY_IMG);
+    if (saved) imageURL = saved;
+    buildGrid();
+  })();
+
+  // expose small helpers for debugging in console
+  window.puzzle = {
+    setImage: (dataUrl) => { imageURL = dataUrl; localStorage.setItem(KEY_IMG, dataUrl); buildGrid(); },
+    reset: () => { localStorage.removeItem(KEY_STATE); resetState(); },
+    clearImage: () => { localStorage.removeItem(KEY_IMG); imageURL = DEFAULT_IMAGE; buildGrid(); }
+  };
+
+})();
+</script>
+</body>
+</html>
